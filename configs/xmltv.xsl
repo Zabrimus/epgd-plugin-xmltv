@@ -98,29 +98,43 @@
         </music>
 
         <screenplay>
-            <xsl:call-template name="concat">
-                <xsl:with-param name="name" select = "'writer'" />
-            </xsl:call-template>
+            <xsl:if test="writer">
+                <xsl:call-template name="concat">
+                    <xsl:with-param name="name" select = "'writer'" />
+                </xsl:call-template>
 
-            <xsl:value-of select="concat('' , ', ')"/>
+                <xsl:if test="adapter">
+                    <xsl:value-of select="concat('' , ', ')"/>
+                </xsl:if>
+            </xsl:if>
 
-            <xsl:call-template name="concat">
-                <xsl:with-param name="name" select = "'adapter'" />
-            </xsl:call-template>
+            <xsl:if test="adapter">
+                <xsl:call-template name="concat">
+                    <xsl:with-param name="name" select = "'adapter'" />
+                </xsl:call-template>
+            </xsl:if>
         </screenplay>
 
         <commentator>
-            <xsl:call-template name="concat">
-                <xsl:with-param name="name" select = "'commentator'" />
-            </xsl:call-template>
+            <xsl:if test="commentator">
+                <xsl:call-template name="concat">
+                    <xsl:with-param name="name" select = "'commentator'" />
+                </xsl:call-template>
 
-            <xsl:value-of select="concat('' , ', ')"/>
+                <xsl:if test="editor or presenter">
+                    <xsl:value-of select="concat('' , ', ')"/>
+                </xsl:if>
+            </xsl:if>
 
-            <xsl:call-template name="concat">
-                <xsl:with-param name="name" select = "'editor'" />
-            </xsl:call-template>
+            <xsl:if test="editor">
+                <xsl:call-template name="concat">
+                    <xsl:with-param name="name" select = "'editor'" />
+                </xsl:call-template>
 
-            <xsl:value-of select="concat('' , ', ')"/>
+                <xsl:if test="presenter">
+                    <xsl:value-of select="concat('' , ', ')"/>
+                </xsl:if>
+            </xsl:if>
 
             <xsl:call-template name="concat">
                 <xsl:with-param name="name" select = "'presenter'" />
