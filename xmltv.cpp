@@ -1,6 +1,7 @@
 #include "xmltv.h"
 #include <stdlib.h>
 #include <string>
+#include <functional>
 #include <cstdlib>
 #include <libxml/tree.h>
 #include <libxml/parser.h>
@@ -246,6 +247,29 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
         xmlData = readXmlFile(inputFile);
     }
 
+    if (xmlData.empty()) {
+        tell(1, "Input file '%s' is empty or does not exist, nothing to process", inputFile.c_str());
+        obj->connection->commit();
+        return success;
+    }
+
+    size_t xmlDataHash = std::hash<std::string>{}(xmlData);
+
+    std::ostringstream currentHash;
+    currentHash << std::hex << xmlDataHash;
+
+    std::string hashFileName = inputFile + ".hash";
+    std::string storedHash;
+    std::ifstream hashIn(hashFileName.c_str());
+    std::getline(hashIn, storedHash);
+    hashIn.close();
+
+    if (!storedHash.empty() && storedHash == currentHash.str()) {
+        tell(1, "Hash of input file '%s' matches stored hash '%s', nothing to process", inputFile.c_str(), storedHash.c_str());
+        obj->connection->commit();
+        return success;
+    }
+
     for (int res = selectDistBySource->find(); res && !obj->doShutDown(); res = selectDistBySource->fetch()) {
         std::string extid = obj->mapDb->getStrValue("ExternalId");
         std::string filename = extid + "-" + date;
@@ -293,6 +317,9 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
 
     if (!obj->doShutDown())
        downloadImages();
+
+    std::ofstream hashFile(hashFileName.c_str(), std::ios::trunc);
+    hashFile << currentHash.str() << std::endl;
 
     return success;
 }
