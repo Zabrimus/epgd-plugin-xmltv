@@ -330,6 +330,10 @@ int Xmltv::processXml(const std::string &xmlDoc, const std::string &extid, const
     int count = 0;
 
     xmlDocPtr doc = xmlReadMemory(xmlDoc.c_str(), xmlDoc.length(), "noname.xml", NULL, 0);
+    if (doc == NULL) {
+        tell(1, "Error: unable to parse XML document");
+        return fail;
+    }
 
     // Transform the generated XML
     transformedDoc = xsltApplyStylesheet(pxsltStylesheet, doc, 0);
@@ -493,12 +497,16 @@ int Xmltv::collectImageUris(const std::string &xmlDoc) {
     if (!EpgdConfig.getepgimages)
         return success;
 
-    /* Init libxml */
-    xmlInitParser();
+    // Note: libxml2 global init/cleanup (xmlInitParser/xmlCleanupParser)
+    // is handled once by epgd itself - never call it here!
     stringstream xpathExprSS;
     xpathExprSS << "//image[position() <= " << EpgdConfig.maximagesperevent << "]/size" << imageSize;
     std::string xpathExpr = xpathExprSS.str();
     xmlDocPtr doc = xmlReadMemory(xmlDoc.c_str(), xmlDoc.length(), "noname.xml", NULL, 0);
+    if (doc == NULL) {
+        tell(1, "Error: unable to parse XML document for image collection");
+        return fail;
+    }
 
     /* Create xpath evaluation context */
     xmlXPathContextPtr xpathCtx = xmlXPathNewContext(doc);
@@ -517,8 +525,11 @@ int Xmltv::collectImageUris(const std::string &xmlDoc) {
         if (nodeset) {
             for (int i = 0; i < nodeset->nodeNr; i++) {
                 image = xmlNodeListGetString(doc, nodeset->nodeTab[i]->xmlChildrenNode, 1);
+                if (image == NULL)
+                    continue;
                 // push the URI to the Queue
-                imagefileSet.insert(std::string((char *) image));
+                if (*image)
+                    imagefileSet.insert(std::string((char *) image));
                 xmlFree(image);
             }
         }
@@ -531,8 +542,6 @@ int Xmltv::collectImageUris(const std::string &xmlDoc) {
     /* free the document */
     xmlFreeDoc(doc);
 
-    /* Shutdown libxml */
-    xmlCleanupParser();
     return success;
 }
 
