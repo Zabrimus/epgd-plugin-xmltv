@@ -2,10 +2,10 @@
 xmltv loader for epgd.
 
 ## First and important patch of vdr-epg-daemon
-epgd defines an external id used in channel-map.conf with maximum length of 10.
+epgd defines an external id used in channelmap.conf with maximum length of 10.
 For all other existing plugins the length is sufficient. But for this plugin i decided to use 
 the xmltv id as external id to prevent a mapping of xmltv id to some shorter value (maintance nightmare) 
-or to calculate a shorter value using the xmltv id (not readable anymore in channel-map.conf).
+or to calculate a shorter value using the xmltv id (not readable anymore in channelmap.conf).
 
 A patch exists in directory `patches` which needs to be applied either in the directory `/etc/epgd` 
 or in the source directory of vdr-epg-daemon `config`.
@@ -39,10 +39,26 @@ xmltv.input = /var/epgd/guide.xml
 #xmltv.input = http://10.183.229.232:3000/guide.xml
 ```
 
+The input (local file or http url) can be plain XML or gzip compressed, e.g. `/var/epgd/guide.xml.gz`.
+This is detected automatically by the content, the file name doesn't matter.
+
 The value of xmltv.getdata is optional, but if defined the configured 
 script will be called to get the newest xmltv epg data. You need a useful and
 working grabber.
 The value of xmltv.getdata points to the xmltv XML epg data file, which will be imported in epgd.
+
+### Hash file
+After an import the hash of the (unpacked) XML data is stored. As long as the data doesn't change, the
+next runs skip the import. The hash file is located at
+- local file: beside the input file, e.g. `/var/epgd/guide.xml.hash`
+- http url: `<CachePath>/xmltv/input.hash`, by default `/var/cache/epgd/xmltv/input.hash`
+
+Changes of `channelmap.conf` or the XSL stylesheet are not detected. To force a new import after such
+a change, delete the hash file, e.g.
+```
+rm /var/epgd/guide.xml.hash
+```
+The XSL stylesheet is only loaded at startup, so epgd must also be restarted after changing it.
 
 ### Sample of /usr/local/bin/get_epgdata.sh
 I personally use the iptv-org grabber (see https://github.com/iptv-org/epg) with a channels.conf 
@@ -61,7 +77,7 @@ npm run grab --- --days=14 --channels=/var/epgd/channels.conf --output /var/epgd
 exit 0
 ```
 
-### Sample of channel-map.conf
+### Sample of channelmap.conf
 ```
 // Das Erste HD
 vdr:000:0:0 = C-1-1051-10301

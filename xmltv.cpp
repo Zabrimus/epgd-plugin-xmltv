@@ -7,6 +7,7 @@
 #include <libxml/parser.h>
 #include <libxml/xpath.h>
 #include <libxml/xpathInternals.h>
+#include <zlib.h>
 
 
 inline static bool startsWith(const char* s1, const char* s2) {
@@ -27,6 +28,55 @@ inline std::string readXmlFile (const std::string& path) {
     std::ifstream input (path.c_str());
     buf << input.rdbuf();
     return buf.str();
+}
+
+// Unpacks gzip data in place. The format is detected by the gzip magic bytes,
+// not by the file name; data which isn't gzip is left untouched.
+// Returns false if the gzip data is corrupt or incomplete.
+static bool gunzipIfNeeded(std::string& data) {
+    auto isGzip = [](const Bytef* p, size_t len) { return len >= 2 && p[0] == 0x1f && p[1] == 0x8b; };
+
+    if (!isGzip((const Bytef*) data.data(), data.size()))
+        return true;
+
+    z_stream stream = {};
+    stream.next_in = (Bytef*) data.data();
+    stream.avail_in = data.size();
+
+    // '+ 16' => gzip format only
+    if (inflateInit2(&stream, MAX_WBITS + 16) != Z_OK)
+        return false;
+
+    std::string result;
+    std::vector<char> buf(65536);
+    int res;
+
+    while (true) {
+        stream.next_out = (Bytef*) buf.data();
+        stream.avail_out = buf.size();
+        res = inflate(&stream, Z_NO_FLUSH);
+
+        if (res != Z_OK && res != Z_STREAM_END)
+            break;
+
+        result.append(buf.data(), buf.size() - stream.avail_out);
+
+        if (res == Z_STREAM_END) {
+            // a gzip file may consist of several concatenated members
+            if (!isGzip(stream.next_in, stream.avail_in))
+                break;
+            if ((res = inflateReset(&stream)) != Z_OK)
+                break;
+        }
+    }
+
+    inflateEnd(&stream);
+
+    if (res != Z_STREAM_END)
+        return false;
+
+    data.swap(result);
+    return true;
 }
 
 time_t getEpoch(const char* xmltime) {
@@ -227,24 +277,37 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
 
     // load xml data only once
     std::string xmlData;
-    if (startsWith(inputFile.c_str(), "http") || startsWith(inputFile.c_str(), "https")) {
+    const bool isUrl = startsWith(inputFile.c_str(), "http://") || startsWith(inputFile.c_str(), "https://");
+    if (isUrl) {
         // http url
         int fileSize = 0;
         MemoryStruct data;
         int status = obj->downloadFile(inputFile.c_str(), fileSize, &data);
 
-        if (status != success || isEmpty(data.name)) {
-            tell(0, "Download header for day (%d) at '%s' failed, aborting, got name '%s', status was %d", day, inputFile.c_str(), data.name, status);
-            status = fail;
-            return status;
-        } else {
-            tell(0, "Download successful for day (%d) at '%s' success, got name '%s'", day, inputFile.c_str(), data.name);
+        // don't rely on data.name, it is only set if the server sends a Content-Disposition header
+        if (status != success || data.statusCode != 200 || fileSize <= 0) {
+            tell(0, "Download for day (%d) at '%s' failed, aborting, status was %d, http code %ld", day, inputFile.c_str(), status, (long) data.statusCode);
+            obj->connection->commit();
+            return fail;
         }
 
+        tell(0, "Download for day (%d) at '%s' successful, got %d bytes", day, inputFile.c_str(), fileSize);
+
         xmlData = std::string(data.memory, fileSize);
+
+        // downloadFile() appends a terminating '\0' which isn't part of the content
+        if (xmlData.back() == '\0')
+            xmlData.pop_back();
     } else {
         // local file
         xmlData = readXmlFile(inputFile);
+    }
+
+    // file or download may be gzip compressed
+    if (!gunzipIfNeeded(xmlData)) {
+        tell(0, "Error: gzip data of '%s' is corrupt or incomplete, aborting", inputFile.c_str());
+        obj->connection->commit();
+        return fail;
     }
 
     if (xmlData.empty()) {
@@ -258,7 +321,13 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
     std::ostringstream currentHash;
     currentHash << std::hex << xmlDataHash;
 
+    // for urls there is no local file to put the hash beside, use the cache directory
     std::string hashFileName = inputFile + ".hash";
+    if (isUrl) {
+        std::string cacheDir = std::string(EpgdConfig.cachePath) + "/" + getSource();
+        chkDir(cacheDir.c_str());
+        hashFileName = cacheDir + "/input.hash";
+    }
     std::string storedHash;
     std::ifstream hashIn(hashFileName.c_str());
     std::getline(hashIn, storedHash);
@@ -318,8 +387,13 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
     if (!obj->doShutDown())
        downloadImages();
 
-    std::ofstream hashFile(hashFileName.c_str(), std::ios::trunc);
-    hashFile << currentHash.str() << std::endl;
+    // don't store the hash if interrupted, otherwise the rest would be skipped at the next run
+    if (!obj->doShutDown()) {
+        std::ofstream hashFile(hashFileName.c_str(), std::ios::trunc);
+        hashFile << currentHash.str() << std::endl;
+        if (!hashFile)
+            tell(0, "Error: can't write hash file '%s'", hashFileName.c_str());
+    }
 
     return success;
 }

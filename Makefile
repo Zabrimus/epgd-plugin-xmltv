@@ -20,7 +20,7 @@ CXXFLAGS += -I$(EPGD_SRC) -Wno-long-long
 all: $(SOFILE)
 
 $(SOFILE): $(OBJS)
-	$(CC) $(CFLAGS) -shared $(OBJS) $(LIBS) -o $@
+	$(CC) $(CFLAGS) -shared $(OBJS) $(LIBS) -lz -o $@
 
 install:  $(SOFILE) install-config
 	install -D $(SOFILE) $(_PLGDEST)/
