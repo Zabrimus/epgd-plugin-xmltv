@@ -24,6 +24,7 @@ private:
     static xsltStylesheetPtr pxsltStylesheet;
 
     cDbStatement* stmtMarkOldEvents;
+    cDbStatement* stmtMarkLegacyEvents;
     cDbStatement* selectDistBySource;
     cDbStatement* selectId;
 

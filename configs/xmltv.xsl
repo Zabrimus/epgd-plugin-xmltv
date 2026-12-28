@@ -21,10 +21,6 @@
 
     <xsl:template match="programme">
         <event>
-            <xsl:attribute name="eventid">
-                <xsl:value-of select="substring(attribute::start, 0, 15)"/>
-            </xsl:attribute>
-
             <xsl:apply-templates select="@* | node()"/>
 
             <xsl:call-template name="mapping">

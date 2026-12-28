@@ -20,6 +20,8 @@ A sample integration can be done e.g. in the script get_epgdata.sh (see below).
 
 
 ## Build
+The plugin needs a vdr-epg-daemon newer than 1.4.46 (`cEpgd::getEventId()`).
+
 Clone this repository into the "PLUGIN" directory of your epgd source and build.
 
 ## Configuration in /etc/epgd/epgd.conf
@@ -46,6 +48,13 @@ The value of xmltv.getdata is optional, but if defined the configured
 script will be called to get the newest xmltv epg data. You need a useful and
 working grabber.
 The value of xmltv.getdata points to the xmltv XML epg data file, which will be imported in epgd.
+
+### Event ids
+XMLTV has no event ids. The plugin builds a number from the xmltv channel id and the start time, epgd maps
+it to an event id which is unique over all sources. Older versions of the plugin used only the start time,
+so programmes of different channels with the same start time shared their id and thus their pictures.
+The events with the old ids are removed with the first import after the update.
+To not have to wait for new data, delete the hash file (see below).
 
 ### Hash file
 After an import the hash of the (unpacked) XML data is stored. As long as the data doesn't change, the
