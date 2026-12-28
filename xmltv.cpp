@@ -79,8 +79,23 @@ static bool gunzipIfNeeded(std::string& data) {
     return true;
 }
 
+// Builds a number for the programme from the xmltv channel id and the start time.
+// XMLTV has no event ids. The result has to be the same at each run, therefore use
+// a fixed algorithm (FNV-1a, 64 bit) instead of std::hash.
+static uint64_t createEventKey(const std::string& extid, time_t start) {
+    const std::string key = extid + "-" + std::to_string(start);
+    uint64_t hash = 14695981039346656037ULL;
+
+    for (unsigned char c : key) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
+    }
+
+    return hash;
+}
+
 time_t getEpoch(const char* xmltime) {
-    struct tm buf;
+    struct tm buf = {};
     buf.tm_isdst = -1;
 
     strptime(xmltime, "%0Y%0m%0d%H%M%S %z", &buf);
@@ -100,7 +115,7 @@ Xmltv::Xmltv() {
     selectDistBySource = NULL;
     selectId = NULL;
     stmtMarkOldEvents = NULL;
-
+    stmtMarkLegacyEvents = NULL;
 }
 
 Xmltv::~Xmltv() {
@@ -109,6 +124,7 @@ Xmltv::~Xmltv() {
     delete selectDistBySource;
     delete selectId;
     delete stmtMarkOldEvents;
+    delete stmtMarkLegacyEvents;
 
     if (pxsltStylesheet)
         xsltFreeStylesheet(pxsltStylesheet);
@@ -203,6 +219,28 @@ int Xmltv::initDb() {
 
     status += stmtMarkOldEvents->prepare();
 
+    // ----------
+    // events of older plugin versions, these used the start time (YYYYMMDDhhmmss) as
+    // event id. All ids of epgd are below 2^32
+    //
+    // update events
+    //   set updflg = case when updflg in (...) then 'D' else updflg end,
+    //       delflg = 'Y',
+    //       updsp = unix_timestamp()
+    //   where source = '...'
+    //     and eventid > 4294967295 and ifnull(delflg, 'N') != 'Y'
+
+    stmtMarkLegacyEvents = new cDbStatement(obj->eventsDb);
+
+    stmtMarkLegacyEvents->build("update %s set ", obj->eventsDb->TableName());
+    stmtMarkLegacyEvents->build("updflg = case when updflg in (%s) then 'D' else updflg end, ",
+                                cEventState::getDeletable());
+    stmtMarkLegacyEvents->build("delflg = 'Y', updsp = unix_timestamp()");
+    stmtMarkLegacyEvents->build(" where source = '%s'", getSource());
+    stmtMarkLegacyEvents->build(" and eventid > 4294967295 and ifnull(delflg, 'N') != 'Y'");
+
+    status += stmtMarkLegacyEvents->prepare();
+
     return status;
 }
 
@@ -238,6 +276,9 @@ int Xmltv::exitDb() {
 
     delete stmtMarkOldEvents;
     stmtMarkOldEvents = NULL;
+
+    delete stmtMarkLegacyEvents;
+    stmtMarkLegacyEvents = NULL;
 
     return success;
 }
@@ -339,6 +380,8 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
         return success;
     }
 
+    bool complete = true;
+
     for (int res = selectDistBySource->find(); res && !obj->doShutDown(); res = selectDistBySource->fetch()) {
         std::string extid = obj->mapDb->getStrValue("ExternalId");
         std::string filename = extid + "-" + date;
@@ -358,6 +401,7 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
 
         if (processXml(xmlData, extid, fileRef.c_str()) != success) {
             stat->rejected++;
+            complete = false;
         }
         else {
             obj->fileDb->clear();
@@ -381,6 +425,11 @@ int Xmltv::processDay(int day, int fullupdate, Statistic *stat) {
             stat->files++;
         }
     }
+
+    // all programmes are imported with their new ids, remove the ones with the old ids
+
+    if (complete && !obj->doShutDown())
+        stmtMarkLegacyEvents->execute();
 
     obj->connection->commit();
 
@@ -451,29 +500,32 @@ int Xmltv::processXml(const std::string &xmlDoc, const std::string &extid, const
 
             xmlFree(prop);
 
-            // get/check id
-
-            if (!(prop = (char *) xmlGetProp(node, (xmlChar *) "eventid")) || !*prop || !(eventid = atoll(prop))) {
-                xmlFree(prop);
-                tell(0, "Missing event id, ignoring!");
-                continue;
-            }
-
             // get start and stop
-            std::string start;
-            std::string stop;
-            std::string duration;
-
 
             char* startProp = (char*) xmlGetProp(node, (xmlChar *) "start");
             char *stopProp = (char*) xmlGetProp(node, (xmlChar *) "stop");
 
+            if (!startProp || !*startProp || !stopProp || !*stopProp) {
+                xmlFree(startProp);
+                xmlFree(stopProp);
+                tell(0, "Missing start or stop time, ignoring!");
+                continue;
+            }
+
+            time_t startEpoch = getEpoch(startProp);
+            time_t stopEpoch = getEpoch(stopProp);
+
+            xmlFree(startProp);
+            xmlFree(stopProp);
+
+            // get the event id, epgd takes care that it is unique over all sources
+
+            if (!(eventid = obj->getEventId(getSource(), createEventKey(extid, startEpoch))))
+                continue;
+
             for (xmlNodePtr childs = node->xmlChildrenNode; childs && obj->dbConnected(); childs = childs->next) {
                 if (childs->type != XML_ELEMENT_NODE || ((strcmp((char *) childs->name, "starttime") != 0) && (strcmp((char *) childs->name, "duration") != 0)))
                     continue;
-
-                time_t startEpoch = getEpoch(startProp);
-                time_t stopEpoch = getEpoch(stopProp);
 
                 // TODO: Warum müssen hier starttime und duration vertauscht werden?
                 //       Was verstehe ich nicht?
@@ -485,9 +537,6 @@ int Xmltv::processXml(const std::string &xmlDoc, const std::string &extid, const
                     xmlNodeSetContent(childs, (const xmlChar*)std::to_string(startEpoch).c_str());
                 }
             }
-
-            xmlFree(startProp);
-            xmlFree(stopProp);
 
             // create event ..
 
